@@ -1,4 +1,4 @@
-Xngin frontend is powered by [nom](https://github.com/Geal/nom), a [parser combinator](https://en.wikipedia.org/wiki/Parser_combinator) library which makes writing parser easy and fun.
+Frontend is powered by [nom](https://github.com/Geal/nom), a [parser combinator](https://en.wikipedia.org/wiki/Parser_combinator) library which makes writing parser easy and fun.
 
 - It parses basic SQL syntax of MySQL and returns an AST.
 
