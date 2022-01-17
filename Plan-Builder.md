@@ -1,10 +1,8 @@
-## Plan Builder
-
 Plan builder is the component to initialize a logical plan from a given AST.
 
 The build process includes:
 
-- Name resolution.
+## Name resolution
 
 General name resolution of a query includes below steps:
 
@@ -30,7 +28,7 @@ c) Collect expression aliases.
 
 Currently WINDOW clause is not supported.
 
-- Operator tree construction.
+## Operator tree construction
 
 Operators include: Proj, Filt, Sort, Limit, Aggr, etc.
 
@@ -55,7 +53,7 @@ FROM
 
 In this design, expressions are passed between plans by position. Optimization like column pruning must take care of position updates.
 
-- Correlated subquery.
+## Correlated subquery
 
 The normal way to handle correlated subquery is to convert it to Apply operator.
 
