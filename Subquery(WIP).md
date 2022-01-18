@@ -1,0 +1,35 @@
+## Background
+
+Subquery is frequently used in SQL and introduces considerable complexity.
+
+It can be executed directly as a sub-plan by replacing its correlated column with outer value.
+The performance is bad because the execution is repeated for each outer row.
+
+Most databases introduce some "unnesting" techniques to unnest the subquery, and convert it
+to normal join(semi-join, anti-join, left-join, etc).
+
+Here is an example:
+
+```SQL
+SELECT c0 FROM t0 WHERE EXISTS (SELECT 1 FROM t1 WHERE t0.c1 = t1.c1)
+```
+
+The unnested plan is simple:
+
+![unnest-subquery-1](./img/unnest-subquery-1.png)
+
+There are canonical rules for such "IN", "EXISTS" unnesting.
+
+1. (R IN S) | (R EXISTS S) => SemiJoin(R, S)
+2. R NOT IN S => AntiJoin(R, S)
+3. R NOT EXISTS S => IsNull(R, R.keys) OR AntiJoin(R, S)
+
+But that is not enough.
+
+Suppose we have following query:
+
+```SQL
+SELECT c0 FROM t0 WHERE EXISTS (SELECT 1 FROM t1, t2 WHERE t0.c1 = t1.c1 OR t0.c2 = t2.c2)
+```
+
+How to solve this?
