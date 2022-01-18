@@ -24,9 +24,10 @@ There are canonical rules for such "IN", "EXISTS" unnesting.
 2. R NOT IN S => AntiJoin(R, S)
 3. R NOT EXISTS S => IsNull(R, R.keys) OR AntiJoin(R, S)
 
-But that is not enough.
+The transformation is straight forward, except nullable property should be taken care
+in case of "NOT EXISTS".
 
-Suppose we have following query:
+But that is not enough. Suppose we have following query:
 
 ```SQL
 SELECT c0 FROM t0 WHERE EXISTS (SELECT 1 FROM t1, t2 WHERE t0.c1 = t1.c1 OR t0.c2 = t2.c2)
