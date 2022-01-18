@@ -1,7 +1,5 @@
 Plan builder is the component to initialize a logical plan from a given AST.
 
-The build process includes:
-
 ## Name resolution
 
 General name resolution of a query includes below steps:
