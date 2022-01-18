@@ -30,8 +30,14 @@ Currently WINDOW clause is not supported.
 
 Operators include: Proj, Filt, Sort, Limit, Aggr, etc.
 
-Instead of constructing a deep tree, arena is used to separate subqueries from
-its parent tree. In this way, traversing an operator tree is very easy as the tree is simple. 
+Instead of constructing a deep tree, arena is used to separate 
+subqueries or derived tables from its parent operator. 
+In this way, traversing an operator tree is very easy as the tree is simple. 
+
+Another benefit to use arena is to make each subtree able to be shared
+by multiple operators, which is complex under Rust's ownership system.
+The sharing can enable DAG-like data flow, e.g. temporary table,
+duplicate-free table used to unnest subqueries, etc.
 
 Here is a sample query and its tree layout:
 
