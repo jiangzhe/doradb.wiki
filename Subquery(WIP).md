@@ -34,3 +34,16 @@ SELECT c0 FROM t0 WHERE EXISTS (SELECT 1 FROM t1, t2 WHERE t0.c1 = t1.c1 OR t0.c
 ```
 
 How to solve this?
+
+## Goal
+
+Support unnesting majority of subqueries.
+
+## Principles
+
+1. Convert subquery to dependent join, suppose outer table is R, inner query is S.
+2. Build a duplicate-free table(D) from R, including keys in R and correlated columns in S.
+3. Construct dependent join(T) for D and S.
+4. Join R and T.
+
+## Analysis
