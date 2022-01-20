@@ -39,11 +39,21 @@ How to solve this?
 
 Support unnesting majority of subqueries.
 
-## Principles
+## Formula
+
+Core formula is:
+
+**T1 &#x29d1;(p) T2 = T1 &#x2a1d;(p&#x2227;T1=&#x1d6e2;(D))(D&#x29d1;T2))** where **D := &#x03a0;(&#x03dd;(T2)&#x2229;&#x1d6e2;(T1))(T1))**. 
+
+See details of this formula in paper "[Unnesting Arbitrary Queries](http://www.btw-2015.de/res/proceedings/Hauptband/Wiss/Neumann-Unnesting_Arbitrary_Querie.pdf)". 
+
+With this formula, we can unnest any subquery with following steps:
 
 1. Convert subquery to dependent join, suppose outer table is R, inner query is S.
 2. Build a duplicate-free table(D) from R, including keys in R and correlated columns in S.
 3. Construct dependent join(T) for D and S.
 4. Join R and T.
 
-## Analysis
+## Case Analysis
+
+
