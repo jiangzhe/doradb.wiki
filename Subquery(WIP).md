@@ -18,26 +18,13 @@ The unnested plan is simple:
 
 ![unnest-subquery-1](./img/unnest-subquery-1.png)
 
-There are canonical rules for such "IN", "EXISTS" unnesting.
+There are canonical rules for such "IN", "EXISTS" unnesting, but a little tricky for 
+"NOT IN", "NOT EXISTS" due to null handling.
+But that is not enough. 
 
-1. (R IN S) | (R EXISTS S) => SemiJoin(R, S)
-2. R NOT IN S => AntiJoin(R, S)
-3. R NOT EXISTS S => IsNull(R, R.keys) OR AntiJoin(R, S)
-
-The transformation is straight forward, except nullable property should be taken care
-in case of "NOT EXISTS".
-
-But that is not enough. Suppose we have following query:
-
-```SQL
-SELECT c0 FROM t0 WHERE EXISTS (SELECT 1 FROM t1, t2 WHERE t0.c1 = t1.c1 OR t0.c2 = t2.c2)
-```
-
-How to solve this?
-
-## Goal
-
-Support unnesting majority of subqueries.
+We may have subqueries with join or union, with disjunctive conditions, 
+with conditional evaluation, with nested subqueries.
+Is there any global rule that can handle most cases?
 
 ## Formula
 
@@ -53,6 +40,27 @@ With this formula, we can unnest almost any subquery with following steps:
 2. Build a duplicate-free table(D) from R, including keys in R and correlated columns in S.
 3. Construct dependent join(T) for D and S.
 4. Join R and T.
+
+## Implementation
+
+First, we need to define some intermediate operator to represent the subquery: Apply and MidSet.
+
+```rust
+pub enum Op {
+    /// ...
+    Apply {
+        cor_cols: Vec<Expr>,
+        inner_plan: QueryID,
+    },
+    MidSet {
+        /// cols include correlated columns in
+        cols: Vec<Expr>,
+        ref_tbl: QueryID,
+    }
+}
+```
+
+todo
 
 ## Case Analysis
 
