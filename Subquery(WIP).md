@@ -49,6 +49,7 @@ First, we need to define some intermediate operator to represent the subquery: A
 pub enum Op {
     /// ...
     Apply {
+        kind: ApplyKind,
         cor_cols: Vec<Expr>,
         inner_plan: QueryID,
     },
