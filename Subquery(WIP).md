@@ -41,13 +41,13 @@ Support unnesting majority of subqueries.
 
 ## Formula
 
-Core formula is:
+The primary formula is:
 
 **T1 &#x29d1;(p) T2 = T1 &#x2a1d;(p&#x2227;T1=&#x1d6e2;(D))(D&#x29d1;T2))** where **D := &#x03a0;(&#x03dd;(T2)&#x2229;&#x1d6e2;(T1))(T1))**. 
 
 See details of this formula in paper "[Unnesting Arbitrary Queries](http://www.btw-2015.de/res/proceedings/Hauptband/Wiss/Neumann-Unnesting_Arbitrary_Querie.pdf)". 
 
-With this formula, we can unnest any subquery with following steps:
+With this formula, we can unnest almost any subquery with following steps:
 
 1. Convert subquery to dependent join, suppose outer table is R, inner query is S.
 2. Build a duplicate-free table(D) from R, including keys in R and correlated columns in S.
@@ -56,4 +56,10 @@ With this formula, we can unnest any subquery with following steps:
 
 ## Case Analysis
 
+todo
 
+## References
+
+1) C. A. Galindo-Legaria, M. Joshi: Orthogonal Optimization of Subqueries and Aggregation.
+2) M. Elhemali, C. A. Galindo-Legaria: Execution Strategies for SQL Subqueries.
+3) T. Newmann, A. Kemper: Unnesting Arbitrary Queries.
