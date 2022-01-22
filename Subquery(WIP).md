@@ -65,6 +65,17 @@ todo
 
 ## Case Analysis
 
+### Scalar subquery in projection
+
+Here is an example:
+
+```sql
+SELECT (SELECT c0 FROM t1 WHERE t1.c1 = t2.c1)
+FROM t2
+```
+
+![proj-scalar-subq](./img/proj-scalar-subq.png)
+
 todo
 
 ## References
