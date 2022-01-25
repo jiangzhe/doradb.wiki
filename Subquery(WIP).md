@@ -50,7 +50,7 @@ See details of the formula in paper "[Unnesting Arbitrary Queries](http://www.bt
 ## Case Analysis
 
 Now let's classify and analyze subqueries first.
-After than we can see how to implement unnesting for most of the cases.
+After that we will discuss how to implement unnesting for majority of those cases.
 
 ### Non-correlated scalar subquery
 
@@ -61,11 +61,13 @@ FROM t2
 
 ![non-correlated-subq](./img/non-correlated-subq.png)
 
-Non-correlated subquery in projection can be represented as a value cross join on single row.
+Non-correlated subquery can be represented as a value cross join on single row.
 
-> ### value cross join
-> Cross single join is a specialized cross join that requires right side
+> ## value cross join
+> Value cross join is a specialized cross join that requires right side
 > is scalar value (single row, single column).
+> Make it different from common corss join will enable optimizer to move
+> or refer it for more flexibility of operator reordering. 
 
 It also applies to non-correlated scalar subquery in selection and join condition.
 
@@ -102,15 +104,21 @@ on `t1.c1`.
 | `t1.c1 = substring(t1.c2, 1, 2)` | N | can not convert |
 
 This optimization is very similar to reversion of semi-join reduction.
-Suppose `t1` is a remote table, `t2` have very small NDV(Number of distinct values)
+Suppose `t1` is a remote table, `t2` has very small NDV(Number of distinct values)
 on `t2.c1`, then table D is preferred to be generated and sent to remote to
 filter `t1`. 
 The technique is usually called semi-join reduction.
-After all, we simplify the plan as `final plan` if possible and reserve the potential to convert it back to `join plan` in later optimization stage.
+
+After all, we simplify the plan as `final plan` if possible, and reserve the potential to convert it back to `join plan` in later optimization stage.
 
 ### Non-correlated table subquery
 
 #### EXISTS/NOT EXISTS
+
+Non-correlated `EXISTS` and `NOT EXISTS` are converted to semi-join or anti-join with
+no join condition.
+
+A limit operator could be added and pushed down to reduce data transfer.
 
 ```sql
 SELECT c0 FROM t1
@@ -118,12 +126,39 @@ WHERE EXISTS (SELECT * FROM t2 WHERE c2 = 0)
 ```
 ![non-correlated-exists](./img/non-correlated-exists.png)
 
-Non-correlated EXISTS and NOT EXISTS are converted to semi-join or anti-join with
-no join condition.
-
 #### IN/NOT IN
 
-todo
+Non-correlated `IN` can be converted to semi-join if returned `NULL` can be treated
+as `false`, e.g. within `WHERE` clause. Otherwise, a left mark join, special version
+of left semi join should be generated, e.g. in projection.
+
+
+> ## left semi join
+> left semi join is similar to semi join, but it will retain all rows from 
+> left table, and append a match flag to each row.
+> it's NULL free because all nulls involved in matching will be marked as false.
+>
+> ## left mark join
+> left mark join is similar to left semi join, but it can append null to
+> result set.
+
+```sql
+SELECT c0 IN (SELECT c0 from t2) FROM t1
+```
+
+![non-correlated-proj-in](./img/non-correlated-proj-in.png)
+
+Special handling on `NULL` value and empty set is necessary, consider below cases:
+
+1. `1 in ()` returns `false`. `()` is not valid SQL but we can get it by `(SELECT c0 FROM t1 WHERE false)`.
+2. `null in ()` returns `false`.
+3. `1 in (1,2)` returns `true`.
+4. `1 in (2,3)` returns `false`.
+5. `1 in (1, null)` returns `true`.
+6. `1 in (2, null)` returns `null`.
+
+The performance is still good because all special handling is lightweight and 
+can be applied to all rows / all unmatched rows in batch mode.
 
 #### Quantified comparison
 
@@ -133,20 +168,32 @@ todo
 
 #### EXISTS/NOT EXISTS
 
-todo
+It is trivial to convert `EXISTS`, `NOT EXISTS` to semi join, anti join, 
+left semi join or left anti join.
 
 #### IN/NOT IN
 
+It's trivial to convert correlated `IN` to semi-join, in `WHERE` clause.
+
+It's not trivial to convert correlated `NOT IN`, even in `WHERE` clause, because
+1. Comparison between `NULL` and any value returns `NULL`.
+2. `NOT IN` an empty list returns true, no matter what value is on left side, e.g `NULL`.
+3. if a list contains `NULL`, even if the value on left side does not equal to any
+non-null values in the list, the result is still `NULL`.
+
 ```sql
-
+SELECT c0 FROM t1
+WHERE c0 NOT IN (
+    SELECT t2.c0 FROM t2
+    WHERE t1.c1 = t2.c1
+)
 ```
-
-It's trivial to convert correlated IN to semi-join.
-
-It's not trivial to convert correlated NOT IN.
 
 ![correlated-not-in](./img/correlated-not-in.png)
 
+Between `apply plan` and `split join plan(DAG)` there could be one `anti join plan`,
+which I didn't draw here. 
+Because the anti join plan is similar to apply plan, maybe has a little better performance. 
 
 #### Quantified comparison
 
