@@ -3,7 +3,7 @@
 Subquery is frequently used in SQL and introduces considerable complexity.
 
 It can be executed directly as a sub-plan by replacing its correlated column with outer value.
-The performance is terrible because the execution is repeated for each outer row.
+The performance is bad because the execution is repeated for each outer row.
 
 Most databases introduce some "unnesting" techniques to unnest the subquery, and convert it to normal join(semi-join, anti-join, left-join, etc).
 
@@ -16,6 +16,8 @@ SELECT c0 FROM t0 WHERE EXISTS (SELECT 1 FROM t1 WHERE t0.c1 = t1.c1)
 The unnested plan is simple:
 
 ![unnest-subquery-1](./img/unnest-subquery-1.png)
+
+<p align="center">Figure 1. Unnest subquery</p>
 
 There are canonical rules for such "IN", "EXISTS" unnesting, but a little tricky for 
 "NOT IN" due to null handling and existence check on empty set.
@@ -49,7 +51,7 @@ See details of the formula in paper "[Unnesting Arbitrary Queries](http://www.bt
 
 ## Case Analysis
 
-Now let's classify and analyze subqueries first.
+Now let's classify and analyze subqueries.
 After that we will discuss how to implement unnesting for majority of those cases.
 
 ### Non-correlated scalar subquery
@@ -60,6 +62,8 @@ FROM t2
 ```
 
 ![non-correlated-subq](./img/non-correlated-subq.png)
+
+<p align="center">Figure 2. Non-correlated scalar subquery</p>
 
 Non-correlated subquery can be represented as a value cross join on single row.
 
@@ -79,6 +83,8 @@ FROM t2
 ```
 
 ![proj-scalar-subq](./img/proj-scalar-subq.png)
+
+<p align="center">Figure 3. Correlated scalar subquery</p>
 
 The transformation from `apply plan` to `join plan` is non-trivial. 
 
@@ -126,6 +132,8 @@ WHERE EXISTS (SELECT * FROM t2 WHERE c2 = 0)
 ```
 ![non-correlated-exists](./img/non-correlated-exists.png)
 
+<p align="center">Figure 4. Non-correlated EXISTS</p>
+
 #### IN/NOT IN
 
 Non-correlated `IN` can be converted to semi-join if returned `NULL` can be treated
@@ -134,19 +142,21 @@ of left semi join should be generated, e.g. in projection.
 
 
 > ## left semi join
-> left semi join is similar to semi join, but it will retain all rows from 
+> Left semi join is similar to semi join, but it will retain all rows from 
 > left table, and append a match flag to each row.
 > it's NULL free because all nulls involved in matching will be marked as false.
 >
 > ## left mark join
-> left mark join is similar to left semi join, but it can append null to
-> result set.
+> Left mark join is similar to left semi join, but it handles null values in
+> specific columns and mark as null in matching instead of false.
 
 ```sql
 SELECT c0 IN (SELECT c0 from t2) FROM t1
 ```
 
 ![non-correlated-proj-in](./img/non-correlated-proj-in.png)
+
+<p align="center">Figure 5. Non-correlated IN in projection</p>
 
 Special handling on `NULL` value and empty set is necessary, consider below cases:
 
@@ -191,9 +201,32 @@ WHERE c0 NOT IN (
 
 ![correlated-not-in](./img/correlated-not-in.png)
 
-Between `apply plan` and `split join plan(DAG)` there could be one `anti join plan`,
-which I didn't draw here. 
-Because the anti join plan is similar to apply plan, maybe has a little better performance. 
+<p align="center">Figure 6. Correlated NOT IN</p>
+
+Between `apply plan` and `split join plan(DAG)` there could be `anti join plan`,
+which performs a anti join between `t1` and `t2`. 
+I skipped it because its core is still per-row execution, due to required special
+handling mentioned in non-correlated IN/NOT section.
+
+To enable set-based execution, we have to switch operator tree to DAG(Directed Acyclic Graph), which supports fork and split operators on single node to 
+feed multiple downstreams. The principle is to split data into multiple disjoint
+parts, process each part with simpler logic and merge them at the end.
+
+> ### Fork operator
+> Fork operator clones the input stream and provides two identical output streams. 
+>
+> ### Split operator
+> Split operator splits the input stream by given predicates and provides two
+> identical output streams, matched and unmatched.
+
+In this plan, we first split `t1` into two parts based on nullable of `t1.c0`.
+The null part can anti join `t2` without additional check, to output result
+in case of `null in ()`.
+The non-null part will be cloned and join with splits of `t2`.
+As `t1.c0` and `t2.c0` are both non-null, a direct anti join can be performed.
+But the result is wrong as nulls in t2 is filtered, so we perform semi join
+on non-nulls in `t1` to nulls in `t2` and remove them from result of anti join.
+Finally union results of null part and non-null part of `t1`.
 
 #### Quantified comparison
 
@@ -201,21 +234,162 @@ todo
 
 ### Disjunctive subquery
 
-todo
+Below we talk about disjunctive subqueries.
+The main impact is that we have to build our plans as DAGs to fit for the disjunctive
+data processing.
 
-#### Single-disjunctive
+#### Simple disjunction
 
-todo
+```sql
+SELECT c0 FROM t1
+WHERE c1 > 100
+OR EXISTS (
+    SELECT * FROM t2
+    WHERE t2.c1 = t1.c1
+)
+```
 
-#### Multi-disjunctive
+![disjunctive-exists](./img/disjunctive-exists.png)
 
-todo
+<p align="center">Figure 6. Disjunctive EXISTS</p>
+
+This is the simplest case of disjuctive subquery.
+We first caclulate `c1 > 100`, split data according to true/false flag(null treated as false).
+The false part is feed to semi join operator and join to `t2`.
+Finally union the true part and result of semi join.
+
+If in disjunctive predicate the subquery precedes the comparison, we can swap
+them to end with same plan, as the join cost is often higher than filter
+cost. But in general the decision should be made by optimizer, based on the 
+selectivity of each predicate.
+
+And in more complex cases, the swap may not simplify the evaluation, for example
+the disjunction is composite of multiple subqueries, which we will talk about 
+in next section.
+
+#### Disjunctive outer predicate
+
+```sql
+SELECT c0 from t1
+WHERE EXISTS (SELECT 1 FROM t2 WHERE t1.c1 = t2.c1)
+OR NOT EXISTS (SELECT 1 FROM t3 WHERE t1.c2 = t3.c2)
+```
+
+![disjunctive-outer-predicate](./img/disjunctive-outer-predicate.png)
+
+There are two strategies to evaluate the query:
+
+1. Keep the filter and use chained left joins to project all attributes 
+required to evaluate the predicate.
+2. Use bypass join to pipe the unmatched data to anti join and merge the 
+matched data back.
+
+The second strategy is better because only the necessary data is processed via 
+disjunctive evaluation, but it requires DAG and introduces a new operator
+bypass join.
+
+> ### Bypass join
+> Different from common join operator, bypass join creates two
+> output streams, one is for matched data, the other is for 
+> unmatched data. The unmatched data can be piped to next operator.
+> It is the key operator to evaluate joins with disjunctive normal form.
+
+#### Disjunctive inner predicate
+
+```sql
+SELECT (
+    SELECT sum(c0) FROM t2
+    WHERE t1.c1 = t2.c1 OR t1.c2 = t2.c2
+)
+FROM t1
+```
+
+![disjunctive-inner-predicate](./img/disjunctive-inner-predicate.png)
+
+There are three strategies of disjunctive predicate inside subquery,
+which is very similar to join condition, and can be applied to evaluate
+disjunctive joins.
+1. Use apply operator to evaluate the aggregation per row of `t1`.
+2. Convert apply to left join. This will not gain performance as the
+disjunctive join condition prevent optimizer to choose an efficient
+join algorithm like hash join or merge join.
+3. First generate a distinct set holding key, c1 and c2 in`t1`.
+Use bypass join to select rows that match first predicate and pipe
+the unmatched rows to left join. Then union and aggregate result sets
+of both joins. Finally join back to `t1` on its key.
+
+The generated plan of the 3rd strategy looks complicated, but it's actually
+very efficient. 
+First if `t1` has low cardinality on `c1` and `c2`, the distinct set will 
+largely reduce redundent computation. 
+Second, both bypass join and left join can be implemented using efficient 
+hash algorithm.
+
+In addition, the optimizer is able to generate another plan that eliminates 
+the distinct set at bottom and join on top, by keeping key of `t1` in 
+whole path. It is preferred if `t1` has high cardinality.
 
 ### Subquery of joins
 
-todo
+#### Inner join
+
+```sql
+SELECT (
+    SELECT sum(c0) FROM t2, t3
+    WHERE t2.c1 = t1.c1
+    AND t3.c2 = t1.c2
+)
+FROM t1
+```
 
 ### Nested Subquery
+
+#### Simple nested
+
+```sql
+SELECT (
+    SELECT SUM(c0) FROM t2
+    WHERE t1.c1 = t2.c1
+    AND t2.c0 > (
+        SELECT SUM(c3) FROM t3
+        WHERE t2.c2 = t3.c2
+    )
+)
+FROM t1
+```
+
+todo
+
+#### Cross-level predicate 
+
+```sql
+SELECT (
+    SELECT SUM(c0) FROM t2
+    WHERE t1.c1 = t2.c1
+    AND t2.c0 > (
+        SELECT SUM(c3) FROM t3
+        WHERE t1.c2 = t3.c2
+    )
+)
+FROM t1
+```
+
+todo
+
+#### Combined predicate of different levels
+
+```sql
+SELECT (
+    SELECT SUM(c0) FROM t2
+    WHERE t1.c1 = t2.c1
+    AND t2.c0 > (
+        SELECT SUM(c3) FROM t3
+        WHERE t1.c2 = t3.c2
+        AND t2.c2 = t3.c2
+    )
+)
+FROM t1
+```
 
 todo
 
@@ -228,3 +402,5 @@ todo
 1) C. A. Galindo-Legaria, M. Joshi: Orthogonal Optimization of Subqueries and Aggregation.
 2) M. Elhemali, C. A. Galindo-Legaria: Execution Strategies for SQL Subqueries.
 3) T. Newmann, A. Kemper: Unnesting Arbitrary Queries.
+4) M. Steinbrunn, K. Peithner: Bypassing Joins in Disjunctive Queries.
+5) J. Claussen, A. Kemper: Optimization and Evaluation of Disjunctive Queries.
