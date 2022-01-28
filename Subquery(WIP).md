@@ -5,7 +5,7 @@ Subquery is frequently used in SQL and introduces considerable complexity.
 It can be executed directly as a sub-plan by replacing its correlated column with outer value.
 The performance is bad because the execution is repeated for each outer row.
 
-Most databases introduce some "unnesting" techniques to unnest the subquery, and convert it to normal join(semi-join, anti-join, left-join, etc).
+Most databases introduce some "unnesting" techniques to unnest the subquery, and convert it to normal join(semi join, anti join, left join, etc).
 
 Here is an example:
 
@@ -70,8 +70,8 @@ Non-correlated subquery can be represented as a value cross join on single row.
 > ## value cross join
 > Value cross join is a specialized cross join that requires right side
 > is scalar value (single row, single column).
-> Make it different from common corss join will enable optimizer to move
-> or refer it for more flexibility of operator reordering. 
+> Differing it from common corss join enables optimizer to have more
+> flexibility of operator reordering. 
 
 It also applies to non-correlated scalar subquery in selection and join condition.
 
@@ -88,21 +88,19 @@ FROM t2
 
 The transformation from `apply plan` to `join plan` is non-trivial. 
 
-The basic idea is to create a distinct value set of all correlated columns in middle. 
+The basic idea is to create a distinct set of all correlated columns in middle. 
 
-on right side, it eliminates redundent computations.
-Assume we have three identical rows in `t1`, in apply plan, the right side will
-be executed three times, which is a waste as `v0` is identical.
+on right side, it eliminates redundent computation.
+Assume we have 100 rows in `t1` with identical `c0`, in apply plan, the right 
+side will be executed 100 times, which is obviously a waste.
 
-on left side, a simple N:1 join can be performed to retrive the results.
-If the correlated column(or free variable) is nullable, we can derive `D` with
-non-null values and perform left join later.
+on left side, a simple left join can be performed to map results to original rows.
 
 The transformation from `join plan` to `final plan` requires equality predicate
 of the correlated column `t2.c1` to enable replacing `t2.c1` with calculation
-on `t1.c1`.
+on columns in `t1`.
 
-| predicate | support | reason | 
+| Predicate | Eliminate D | Reason | 
 |-----------|---------|--------|
 | `t1.c1 = t2.c1`     | Y | trivial |
 | `t1.c1 = t2.c1 + 1` | Y | convert to `t2.c1 = t1.c1 - 1` |
@@ -112,10 +110,10 @@ on `t1.c1`.
 This optimization is very similar to reversion of semi-join reduction.
 Suppose `t1` is a remote table, `t2` has very small NDV(Number of distinct values)
 on `t2.c1`, then table D is preferred to be generated and sent to remote to
-filter `t1`. 
-The technique is usually called semi-join reduction.
+filter `t1`.
 
-After all, we simplify the plan as `final plan` if possible, and reserve the potential to convert it back to `join plan` in later optimization stage.
+After all, we simplify the plan as `final plan` if possible, and keep the potential to 
+convert it back to `join plan` in later optimization stage.
 
 ### Non-correlated table subquery
 
@@ -136,10 +134,49 @@ WHERE EXISTS (SELECT * FROM t2 WHERE c2 = 0)
 
 #### IN/NOT IN
 
-Non-correlated `IN` can be converted to semi-join if returned `NULL` can be treated
-as `false`, e.g. within `WHERE` clause. Otherwise, a left mark join, special version
-of left semi join should be generated, e.g. in projection.
+The conversion of `IN` and `NOT IN` is non-trivial, because of three-value logic in SQL.
 
+> ## Three-value logic
+> The boolean expression in SQL has three values: true, false, null.
+> The evaluation rule is as below.
+> 
+> ### Logical AND
+> | left \ right | true  | false | null  |
+> |--------------|-------|-------|-------|
+> | true         | true  | false | null  | 
+> | false        | false | false | false |
+> | null         | null  | false | null  |
+>
+> ### Logical OR
+> | left \ right | true | false | null |
+> |--------------|------|-------|------|
+> | true         | true | true  | true |
+> | false        | true | false | null |
+> | null         | true | null  | null |
+
+Non-correlated `IN` can be converted to semi join if returned `NULL` can be treated
+as `false`, e.g. predicate with negative marker, or `NULL` value is forbidden, e.g.
+both sides have `NOT NULL` constraints.
+
+Similarly, non-correlated `NOT IN` can be converted to anti join if returned `NULL`
+can be treated as `true`, e.g. predicate with positive marker, or `NULL` value is forbidden.
+
+> ## Positive/Negative marker of predicate
+> If returned `null` can be treated as `false` and do not impact the final result,
+> the predicate is marked as negative.
+> Otherwise, marked as positive.
+> 
+> To generate the marker, initialize with negative marker, once a `NOT` operator
+> encountered, filp it.
+>
+> ```sql
+> WHERE c0 > 0; -- `c0 > 0` negative
+> WHERE NOT (c0 > 0 AND c1 > 0); -- `c0 > 0` positive, `c1 > 0` positive
+> WHERE NOT (c0 > 0 OR c1 > 0); -- same as above
+> WHERE NOT (c0 > 0 AND NOT c1 > 0); -- `c0 > 0` positive, `c1 > 0` negative
+> ```
+
+Otherwise, a left mark join should be generated, e.g. in projection.
 
 > ## left semi join
 > Left semi join is similar to semi join, but it will retain all rows from 
@@ -160,15 +197,14 @@ SELECT c0 IN (SELECT c0 from t2) FROM t1
 
 Special handling on `NULL` value and empty set is necessary, consider below cases:
 
-1. `1 in ()` returns `false`. `()` is not valid SQL but we can get it by `(SELECT c0 FROM t1 WHERE false)`.
-2. `null in ()` returns `false`.
+1. `1 in ()` returns `false`. `()` means empty set, which is not valid SQL but 
+can be generated by subquery.
+2. `null in ()` returns `false`. This is special because input is `null` and output
+is not null. 
 3. `1 in (1,2)` returns `true`.
 4. `1 in (2,3)` returns `false`.
 5. `1 in (1, null)` returns `true`.
 6. `1 in (2, null)` returns `null`.
-
-The performance is still good because all special handling is lightweight and 
-can be applied to all rows / all unmatched rows in batch mode.
 
 #### Quantified comparison
 
@@ -251,7 +287,7 @@ OR EXISTS (
 
 ![disjunctive-exists](./img/disjunctive-exists.png)
 
-<p align="center">Figure 6. Disjunctive EXISTS</p>
+<p align="center">Figure 7. Disjunctive EXISTS</p>
 
 This is the simplest case of disjuctive subquery.
 We first caclulate `c1 > 100`, split data according to true/false flag(null treated as false).
@@ -276,6 +312,8 @@ OR NOT EXISTS (SELECT 1 FROM t3 WHERE t1.c2 = t3.c2)
 ```
 
 ![disjunctive-outer-predicate](./img/disjunctive-outer-predicate.png)
+
+<p align="center">Figure 8. EXISTS or NOT EXISTS</p>
 
 There are two strategies to evaluate the query:
 
@@ -305,6 +343,8 @@ FROM t1
 ```
 
 ![disjunctive-inner-predicate](./img/disjunctive-inner-predicate.png)
+
+<p align="center">Figure 9. Disjunctive inner predicate</p>
 
 There are three strategies of disjunctive predicate inside subquery,
 which is very similar to join condition, and can be applied to evaluate
@@ -337,10 +377,31 @@ whole path. It is preferred if `t1` has high cardinality.
 SELECT (
     SELECT sum(c0) FROM t2, t3
     WHERE t2.c1 = t1.c1
-    AND t3.c2 = t1.c2
+    and t3.c3 = 0
 )
 FROM t1
 ```
+
+If correlated column only present in predicate with one table
+(assume `R`),
+The subquery can be converted from `T subq(Join(R,S))` to 
+`LeftJoin(T, Join(Join(D,R),S))`
+
+```sql
+SELECT (
+    SELECT sum(c0) FROM t2, t3
+    WHERE t2.c1 = t1.c1
+    and t3.c3 = 0
+)
+FROM t1
+```
+
+If correlated column present in predicates with both tables,
+the converted plan will have D join both table, then natural
+join to combine the results: 
+`LeftJoin(T, NaturalJoin(Join(D,R), Join(D,S)))`
+
+![subq-inner-join](./img/subq-inner-join.png)
 
 ### Nested Subquery
 
