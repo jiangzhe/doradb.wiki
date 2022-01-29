@@ -67,7 +67,8 @@ FROM t2
 
 Non-correlated subquery can be represented as a value cross join on single row.
 
-> ## value cross join
+> **Value cross join**
+> 
 > Value cross join is a specialized cross join that requires right side
 > is scalar value (single row, single column).
 > Differing it from common corss join enables optimizer to have more
@@ -136,18 +137,21 @@ WHERE EXISTS (SELECT * FROM t2 WHERE c2 = 0)
 
 The conversion of `IN` and `NOT IN` is non-trivial, because of three-value logic in SQL.
 
-> ## Three-value logic
+> **Three-value logic**
+> 
 > The boolean expression in SQL has three values: true, false, null.
 > The evaluation rule is as below.
 > 
-> ### Logical AND
+> **Logical AND**
+> 
 > | left \ right | true  | false | null  |
 > |--------------|-------|-------|-------|
 > | true         | true  | false | null  | 
 > | false        | false | false | false |
 > | null         | null  | false | null  |
 >
-> ### Logical OR
+> **Logical OR**
+> 
 > | left \ right | true | false | null |
 > |--------------|------|-------|------|
 > | true         | true | true  | true |
@@ -161,7 +165,8 @@ both sides have `NOT NULL` constraints.
 Similarly, non-correlated `NOT IN` can be converted to anti join if returned `NULL`
 can be treated as `true`, e.g. predicate with positive marker, or `NULL` value is forbidden.
 
-> ## Positive/Negative marker of predicate
+> **Positive/Negative marker of predicate**
+>
 > If returned `null` can be treated as `false` and do not impact the final result,
 > the predicate is marked as negative.
 > Otherwise, marked as positive.
@@ -178,12 +183,14 @@ can be treated as `true`, e.g. predicate with positive marker, or `NULL` value i
 
 Otherwise, a left mark join should be generated, e.g. in projection.
 
-> ## left semi join
+> **Left semi join**
+>
 > Left semi join is similar to semi join, but it will retain all rows from 
 > left table, and append a match flag to each row.
 > it's NULL free because all nulls involved in matching will be marked as false.
 >
-> ## left mark join
+> **Left mark join**
+> 
 > Left mark join is similar to left semi join, but it handles null values in
 > specific columns and mark as null in matching instead of false.
 
@@ -248,10 +255,12 @@ To enable set-based execution, we have to switch operator tree to DAG(Directed A
 feed multiple downstreams. The principle is to split data into multiple disjoint
 parts, process each part with simpler logic and merge them at the end.
 
-> ### Fork operator
+> **Fork operator**
+>
 > Fork operator clones the input stream and provides two identical output streams. 
 >
-> ### Split operator
+> **Split operator**
+>
 > Split operator splits the input stream by given predicates and provides two
 > identical output streams, matched and unmatched.
 
@@ -326,7 +335,8 @@ The second strategy is better because only the necessary data is processed via
 disjunctive evaluation, but it requires DAG and introduces a new operator
 bypass join.
 
-> ### Bypass join
+> **Bypass join**
+>
 > Different from common join operator, bypass join creates two
 > output streams, one is for matched data, the other is for 
 > unmatched data. The unmatched data can be piped to next operator.
