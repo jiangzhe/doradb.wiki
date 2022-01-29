@@ -375,37 +375,70 @@ whole path. It is preferred if `t1` has high cardinality.
 
 ```sql
 SELECT (
-    SELECT sum(c0) FROM t2, t3
+    SELECT sum(t2.c0 + t3.c0) FROM t2, t3
     WHERE t2.c1 = t1.c1
-    and t3.c3 = 0
+    AND t3.c3 = 0
 )
 FROM t1
 ```
 
-If correlated column only present in predicate with one table
-(assume `R`),
-The subquery can be converted from `T subq(Join(R,S))` to 
-`LeftJoin(T, Join(Join(D,R),S))`
+If correlated column only present in predicate with one table, join
+D with it and then join the other table.
 
 ```sql
 SELECT (
-    SELECT sum(c0) FROM t2, t3
+    SELECT sum(t2.c0 + t3.c0) FROM t2, t3
     WHERE t2.c1 = t1.c1
-    and t3.c3 = 0
+    AND t3.c3 = t1.c0
 )
 FROM t1
 ```
 
-If correlated column present in predicates with both tables,
-the converted plan will have D join both table, then natural
-join to combine the results: 
-`LeftJoin(T, NaturalJoin(Join(D,R), Join(D,S)))`
+If correlated column present in predicates with both tables, join
+D with both tables and then natural join back with additional
+euqal predicate of D's columns.
 
 ![subq-inner-join](./img/subq-inner-join.png)
 
-### Nested Subquery
+<p align="center">Figure 10. Inner join in subquery</p>
 
-#### Simple nested
+#### Outer join
+
+```sql
+SELECT (
+    SELECT sum(t2.c0) 
+    FROM t2 LEFT JOIN t3
+    ON t3.c3 = t1.c1
+)
+FROM t1
+```
+
+If correlated column present only in predicates with left table, join
+D with left table, then left join right table.
+Otherwise, join D with both tables and then left join back.
+
+```sql
+SELECT (
+    SELECT sum(t2.c0) + sum(t3.c0) 
+    FROM t2 FULL JOIN t3
+    ON t2.c1 = t3.c1
+    AND t2.c2 = t1.c1
+    AND t3.c3 = t1.c1
+)
+FROM t1
+```
+
+Join D with both tables and then full join back.
+
+![subq-outer-join](./img/subq-outer-join.png)
+
+<p align="center">Figure 11. Outer join in subquery</p>
+
+The corss join looks very bad, but in actual use case, if the correlated is in
+`WHERE` clause, outer join can be converted to inner join and predicates can be
+pushed down to single table.
+
+### Nested Subquery
 
 ```sql
 SELECT (
@@ -419,9 +452,16 @@ SELECT (
 FROM t1
 ```
 
-todo
+![nested-subq](./img/nested-subq.png)
 
-#### Cross-level predicate 
+<p align="center">Figure 12. Chained nested subquery</p>
+
+Chained subquery can be resolved recursively.
+Inner subquery is identified and converted first, then outer one.
+
+If correlated column does not belong to direct parent, e.g. in below query,
+`t1.c2` refers to the outermost table, we can level it up, just like handling
+a non-correlated subquery, to solve it before entering current level.
 
 ```sql
 SELECT (
@@ -435,9 +475,13 @@ SELECT (
 FROM t1
 ```
 
-todo
+![nested-subq-2](./img/nested-subq-2.png)
 
-#### Combined predicate of different levels
+<p align="center">Figure 13. Lifting nested subquery</p>
+
+The most complicated nested subquery is the one that has correlated columns
+in different levels, e.g. like below the innermost subquery has two 
+correlated columns, `t2.c2` is from direct parent, `t1.c2` is from grand-parent.
 
 ```sql
 SELECT (
@@ -452,9 +496,23 @@ SELECT (
 FROM t1
 ```
 
-todo
+We're still able to unnest it.
+
+![nested-subq-3](./img/nested-subq-3.png)
+
+<p align="center">Figure 14. Cross-level nested subquery</p>
 
 ## Implementation
+
+### Operator
+
+todo
+
+### Rule
+
+todo
+
+### Optimization
 
 todo
 
@@ -465,3 +523,4 @@ todo
 3) T. Newmann, A. Kemper: Unnesting Arbitrary Queries.
 4) M. Steinbrunn, K. Peithner: Bypassing Joins in Disjunctive Queries.
 5) J. Claussen, A. Kemper: Optimization and Evaluation of Disjunctive Queries.
+6) S. Bellamkonda, R. Ahmed: Enhanced Subquery Optimizations in Oracle.
