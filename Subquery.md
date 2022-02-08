@@ -172,7 +172,7 @@ can be treated as `true`, e.g. predicate with positive marker, or `NULL` value i
 > Otherwise, marked as positive.
 > 
 > To generate the marker, initialize with negative marker, once a `NOT` operator
-> encountered, filp it.
+> encountered, flip it.
 >
 > ```sql
 > WHERE c0 > 0; -- `c0 > 0` negative
@@ -215,7 +215,17 @@ is not null.
 
 #### Quantified comparison
 
-todo
+`IN` and `NOT IN` are special cases of quantified comparison.
+To handle non-equi quantified comparison, converting to semi join is not a good
+choice. Instead, we can aggregate the scalar result of inner subquery, cross apply
+to each row and evaluate corresponding expression.
+
+![non-correlated-quantified-comparison](./img/non-correlated-quantified-cmp.png)
+
+<p align="center">Figure 6. Non-correlated quantified comparison</p>
+
+Note: the `cmp ALL` case requires extra handling if the result set is empty. The
+expression is always true if inner data is empty. 
 
 ### Correlated table subquery
 
@@ -244,7 +254,7 @@ WHERE c0 NOT IN (
 
 ![correlated-not-in](./img/correlated-not-in.png)
 
-<p align="center">Figure 6. Correlated NOT IN</p>
+<p align="center">Figure 7. Correlated NOT IN</p>
 
 Between `apply plan` and `split join plan(DAG)` there could be `anti join plan`,
 which performs a anti join between `t1` and `t2`. 
@@ -275,7 +285,37 @@ Finally union results of null part and non-null part of `t1`.
 
 #### Quantified comparison
 
-todo
+Correlated quantified comparision is a bit complex.
+The direct way to unnest such subquery may not be very beneficial, because
+adding non-equi join condition may not speed up the processing. 
+
+Instead, we should take serious consideration of the ordering property that comparison brings, e.g. `> ANY` means greater than at least one element, which could
+be translated to `> MIN(values)`, and `> ALL` can be translated to `> MAX(values)`.
+
+Always take care of `NULL` and empty set if that impact the final result.
+
+First, let's see projection.
+
+![quantified-comparison-in-proj-2](./img/quantified-cmp-in-proj-2.png)
+
+<p align="center">Figure 8. Correlated quantified comparison in projection</p>
+
+The conversion from quantified comparison to `EXISTS` is not available due to
+extra requirement on NULL handling. We can use mark join to propagate necessary
+attributes to evaluate the comparison.
+Additionally, semi-join reduction is free to perform before the aggregation,
+if cost model shows it's optimal.
+
+Now, let's see filter.
+
+![quantified-comparison-in-filt](./img/quantified-cmp-in-filt.png)
+
+<p align="center">Figure 9. Correlated quantified comparison in filter</p>
+
+The `ANY` comparison can be directly translated to `EXISTS` subquery in `WHERE`
+clause, and then converted to semi join.
+Pretty simple, but if the equal join column has low cardinality, we may want to
+pre-aggregate before the join.
 
 ### Disjunctive subquery
 
@@ -296,7 +336,7 @@ OR EXISTS (
 
 ![disjunctive-exists](./img/disjunctive-exists.png)
 
-<p align="center">Figure 7. Disjunctive EXISTS</p>
+<p align="center">Figure 10. Disjunctive EXISTS</p>
 
 This is the simplest case of disjuctive subquery.
 We first caclulate `c1 > 100`, split data according to true/false flag(null treated as false).
@@ -322,7 +362,7 @@ OR NOT EXISTS (SELECT 1 FROM t3 WHERE t1.c2 = t3.c2)
 
 ![disjunctive-outer-predicate](./img/disjunctive-outer-predicate.png)
 
-<p align="center">Figure 8. EXISTS or NOT EXISTS</p>
+<p align="center">Figure 11. EXISTS or NOT EXISTS</p>
 
 There are two strategies to evaluate the query:
 
@@ -354,7 +394,7 @@ FROM t1
 
 ![disjunctive-inner-predicate](./img/disjunctive-inner-predicate.png)
 
-<p align="center">Figure 9. Disjunctive inner predicate</p>
+<p align="center">Figure 12. Disjunctive inner predicate</p>
 
 There are three strategies of disjunctive predicate inside subquery,
 which is very similar to join condition, and can be applied to evaluate
@@ -410,7 +450,7 @@ euqal predicate of D's columns.
 
 ![subq-inner-join](./img/subq-inner-join.png)
 
-<p align="center">Figure 10. Inner join in subquery</p>
+<p align="center">Figure 13. Inner join in subquery</p>
 
 #### Outer join
 
@@ -442,7 +482,7 @@ Join D with both tables and then full join back.
 
 ![subq-outer-join](./img/subq-outer-join.png)
 
-<p align="center">Figure 11. Outer join in subquery</p>
+<p align="center">Figure 14. Outer join in subquery</p>
 
 The corss join looks very bad, but in actual use case, if the correlated is in
 `WHERE` clause, outer join can be converted to inner join and predicates can be
@@ -464,7 +504,7 @@ FROM t1
 
 ![nested-subq](./img/nested-subq.png)
 
-<p align="center">Figure 12. Chained nested subquery</p>
+<p align="center">Figure 15. Chained nested subquery</p>
 
 Chained subquery can be resolved recursively.
 Inner subquery is identified and converted first, then outer one.
@@ -487,7 +527,7 @@ FROM t1
 
 ![nested-subq-2](./img/nested-subq-2.png)
 
-<p align="center">Figure 13. Lifting nested subquery</p>
+<p align="center">Figure 16. Lifting nested subquery</p>
 
 The most complicated nested subquery is the one that has correlated columns
 in different levels, e.g. like below the innermost subquery has two 
@@ -510,7 +550,7 @@ We're still able to unnest it.
 
 ![nested-subq-3](./img/nested-subq-3.png)
 
-<p align="center">Figure 14. Cross-level nested subquery</p>
+<p align="center">Figure 17. Cross-level nested subquery</p>
 
 ## Implementation
 
