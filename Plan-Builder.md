@@ -98,17 +98,6 @@ WHERE
 
 It's easy to generate and execute, but the performance is really bad, due to the nature of nested-loop execution model.
 
-Therefore, most databases implemented some "unnesting" techniques, but not able to handle all scenarios as the subqueries could be very nested and complex.
+Therefore, most databases implemented some "unnesting" techniques, but not able to handle all scenarios as the subqueries could be very nested and complex. 
 
-Until 2015, HyPer team published paper "Unnesting Arbitrary Subqueries" and announced that all subqueries can be unnested.
-
-In that paper, correlated subqueries are called dependent join, and the core of unnesting technique is:
-1. Generate a duplicate-free intermediate table(called D) from the left
-(outer) table.
-2. Convert dependent join to a normal join and another dependent join
-   between D and inner table.
-3. perform pull-up and push-down to convert the new dependent join into
-   a normal join.
-4. D table could be eliminated entirely if unique key exists.
-
-We will follow and implement this technique to "unnest arbitrary subqueries".
+For more details about unnesting subqueries, see another post [here](https://github.com/jiangzhe/xngin/wiki/Subquery).
