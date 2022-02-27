@@ -107,7 +107,7 @@ on columns in `t1`.
 | `t1.c1 = t2.c1 + 1` | Y | convert to `t2.c1 = t1.c1 - 1` |
 | `t1.c1 = t1.c2 + t2.c1` | Y | convert to `t2.c1 = t1.c1 - t1.c2` |
 | `t1.c1 = substring(t2.c1, 1, 2)` | N | can not convert, but if we add Project before Join, we can |
-| `t1.c1 = t2.c1 and t1.c2 > t2.c2` | N | can not convert, but if we remove second predicate, we can, we also need to add the removed conditio to LeftSingleJoin later |
+| `t1.c1 = t2.c1 and t1.c2 > t2.c2` | N | can not convert, but if we remove second predicate, we can, we also need to add the removed condition to LeftSingleJoin later |
 
 This optimization is very similar to reversion of semi-join reduction.
 Suppose `t1` is a remote table, `t2` has very small NDV(Number of distinct values)
