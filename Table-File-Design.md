@@ -1,5 +1,3 @@
-# Table File Design
-
 ## Intro
 
 Table File contains information about single table.
